@@ -15,7 +15,7 @@ import { runWorker } from './workers/index.mjs';
 import { groupOf, modelBlock, noteLimitAvailable, noteLimitHit, refreshLimits, refreshLimitsWithMeta, withLimitsSnapshot } from './limits.mjs';
 import { logImprovement, logActivity } from './improve.mjs';
 import { recordRun, rateTask, claimedWrites, isPhantomCompletion, snapshotWindows, windowDelta, CATEGORIES, ROUTED_MAX_DIFFICULTY, classifyCategory, recommend, providerWindows, activeRunRows, EFFORTS, nextScheduledReset, envFailure, reliabilityMetrics } from './scorecard.mjs';
-import { findModel, getModels, familyOf, normFamilies, selsInFamilies } from './models.mjs';
+import { findModel, getModels, familyOf, normFamilies, selsInFamilies, noteAuthFailed, authHeld, authTripped, authProbeStarted, authClosed } from './models.mjs';
 import { PROVIDERS } from './providers/index.mjs';
 import { admit, measuredCostByWindow, isBudgetWindow } from './sweep.mjs';
 import { accessProviders } from './capabilities.mjs';
@@ -511,7 +511,7 @@ function scheduleOnce() {
   const failovers = [];
   for (const t of queued) {
     if (t.status !== 'queued') continue; // a synchronous setup failure can schedule the next task immediately
-    if (heldProviders.has(t.provider) && t.sessionId !== 'cli-update') continue;
+    if ((heldProviders.has(t.provider) || authHeld(t.provider)) && t.sessionId !== 'cli-update') continue; // authHeld: sign-in breaker (models.mjs)
     if (running.size >= max) break;
     const block = modelBlock(t.provider, t.model);
     if (block) {
@@ -540,7 +540,7 @@ function scheduleOnce() {
       if (unmeasured) probing[t.provider] = true; // this dispatch IS the probe; nothing else on this provider runs alongside it
       addCost(dispatchedByWindow, t.provider, unmeasured ? { __probe: 100 } : costs);
     }
-    void run(t);
+    authProbeStarted(t); void run(t);
   }
   if (failovers.length) schedule();
 }
@@ -604,7 +604,7 @@ export function reviewParked() {
   if (changed) armWake();
   if (released && !draining && !shuttingDown) schedule();
 }
-bus.on('event', (e) => { if (e.type === 'limits') reviewParked(); });
+bus.on('event', (e) => { if (e.type === 'limits') reviewParked(); else if (e.type === 'models' && authTripped()) schedule(); }); // a re-probe may reopen a sign-in trip
 
 async function run(t) {
   let settleResolve;
@@ -668,7 +668,7 @@ async function run(t) {
         t.limitHit = true; // never scored against the model
       }
     }
-    if (r.ok) noteLimitAvailable(t.provider, t.model, t.startedAt);
+    if (r.ok) noteLimitAvailable(t.provider, t.model, t.startedAt); if (!r.authFailed && !abortedDuringRun) authClosed(t.provider); // past sign-in: breaker closes
     if (t.status === 'canceled' || (t.status === 'failed' && t.failKind === 'hung')) { /* watchdog/user already decided it */ }
     else if (shuttingDown && ac.signal.aborted && (abortedDuringRun || (r.limitHit && !r.ok))) {
       if (t.status === 'running') {
@@ -688,7 +688,7 @@ async function run(t) {
       // A broken sign-in or API key, or a harness fault (grok plan mode cancelling a tool), is the environment, not the
       // model: recorded, never scored (the smoke battery voids these too).
       t.status = 'failed'; t.failKind = r.authFailed ? 'auth' : 'env'; t.authFailed = !!r.authFailed; t.envFailed = !r.authFailed; t.error = r.error || 'environment failure';
-      logImprovement('error', `worker:${t.provider}`, t.error, { taskId: t.id, model: t.model, title: t.title });
+      if (!r.authFailed || noteAuthFailed(t.provider, t.error)) logImprovement('error', `worker:${t.provider}`, t.error, { taskId: t.id, model: t.model, title: t.title });
     } else if (!r.ok) {
       t.status = 'failed'; t.error = r.error || 'worker failed';
       if (envFailure(t)) { t.failKind = 'env'; t.envFailed = true; t.error = `environment: ${t.error}`; }

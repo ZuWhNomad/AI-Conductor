@@ -36,7 +36,8 @@ about the queue. Enforced by `test/boundaries.test.mjs`.
 - A worker resolves to `{ ok, finalMessage, items, usage, error, limitHit, authFailed, retryAfterMs?, threadId? }`.
   `limitHit` runs are never scored; on a real limit the scheduler fails over or parks (`core/tasks.mjs`). `authFailed`
   (a 401, a spent refresh token, not signed in) and `envFailed` (grok plan mode cancelling a tool) are the environment:
-  the task fails with `failKind: 'auth'` / `'env'`, unscored.
+  the task fails with `failKind: 'auth'` / `'env'`, unscored; an auth failure also trips the provider's sign-in breaker
+  (`core/models.mjs`), which holds its queue until a re-probe says it is signed in again.
 - Limit and auth are decided from structured signals: Codex `codexFailure` (rollout `codex_error_info`, a JSON body's
   `status`, the "unexpected status NNN" prefix); grok `http_status` (402/429 limit, 401/403 auth); grok's own session
   `events.jsonl` for plan-mode cancels. agy gives no structured status: text patterns are the
