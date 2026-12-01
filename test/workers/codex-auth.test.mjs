@@ -109,3 +109,20 @@ test('no session log: the fixed Codex usage-limit sentence is a logged limit hit
     assert.equal((await runCodex({ id: 'u9', cwd: tmpDir('codex-auth'), prompt: 'x' })).limitHit, false, message);
   }
 });
+
+test('a model the ChatGPT account rejects (recorded 400) is an environment failure and is hidden from picks', async (ctx) => {
+  const { getModels } = await import('../../core/models.mjs');
+  const reg = getModels(), previous = reg.models;
+  reg.models = [{ provider: 'codex', id: 'gpt-6-astra', kind: 'agent' }, { provider: 'codex', id: 'gpt-5.6-luna', kind: 'agent' }];
+  ctx.after(() => { reg.models = previous; });
+  // Recorded 2026-10-18 (task error): Codex lists gpt-6-astra, the backend refuses it for a ChatGPT sign-in.
+  const body = '{"type":"error","status":400,"error":{"type":"invalid_request_error","message":"The \'gpt-6-astra\' model is not supported when using Codex with a ChatGPT account."}}';
+  withFakeCodex(ctx, failed(null, body));
+  const r = await runCodex({ id: 'm1', cwd: tmpDir('codex-auth'), prompt: 'x', model: 'gpt-6-astra' });
+  assert.deepEqual([r.ok, r.envFailed, r.authFailed, r.limitHit], [false, true, false, false]);
+  assert.deepEqual(getModels().models.map((m) => m.id), ['gpt-5.6-luna'], 'auto-pick no longer sees it until the next refresh');
+  ctx.mock.restoreAll();
+  withFakeCodex(ctx, failed(null, 'unexpected status 500 Internal Server Error'));
+  assert.equal((await runCodex({ id: 'm2', cwd: tmpDir('codex-auth'), prompt: 'x', model: 'gpt-5.6-luna' })).envFailed, undefined, 'other failures are untouched');
+  assert.deepEqual(getModels().models.map((m) => m.id), ['gpt-5.6-luna']);
+});
