@@ -19,7 +19,9 @@ const AUTH_RE = /not (?:signed in|authenticated|logged in)|please (?:sign|log) i
  * @param {object} spec  vendor spec (see vendors.mjs): { id, bin(), headlessArgs(t) → { args, threadId?, cleanup?, stdinPrompt? }, stdinPrompt?, parse(obj, st, emit), parseText?(line, st, emit), env?, readOnlyViaSnapshot? }
  * @param {object} t     { id, cwd, prompt, model, effort, resumeThreadId, signal, timeoutMs, sandbox? }
  */
-const TRANSIENT_RE = /stream was interrupted|please continue the task|connection reset|temporarily unavailable|\b5\d\d\b.*(?:gateway|unavailable)/i;
+// agy ends a run with its own continuation prompt as the error ("The stream was interrupted. Please continue ...",
+// "Your previous response was cut off because it exceeded the output token limit"): resume the thread once.
+const TRANSIENT_RE = /stream was interrupted|please continue the task|cut off because it exceeded the output token limit|connection reset|temporarily unavailable|\b5\d\d\b.*(?:gateway|unavailable)/i;
 
 async function execGit(gitBin, args, cwd) {
   const { stdout } = await execFileP(gitBin, ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=', '--no-optional-locks', ...args], {

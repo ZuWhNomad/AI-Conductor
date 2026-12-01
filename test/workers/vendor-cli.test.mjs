@@ -332,6 +332,24 @@ test('auto-continue sums usage from the interrupted first run', async () => {
   assert.equal(r.usage.output_tokens, 5);
 });
 
+test('agy output-token cut-off (its own continuation prompt as the error) is continued once on the same thread', async () => {
+  let n = 0; const resumed = [];
+  const cutOff = 'Your previous response was cut off because it exceeded the output token limit';
+  const spec = {
+    id: 'fake', bin: () => process.execPath,
+    headlessArgs: (t) => {
+      n++; resumed.push(t.resumeThreadId || null);
+      if (n === 1) return { args: ['-e', `console.log(JSON.stringify({event:'result',result:{conversation_id:'th-cut',status:'ERROR',error:${JSON.stringify(cutOff)}}})); process.exit(1)`] };
+      return { args: ['-e', `console.log(JSON.stringify({event:'result',result:{status:'SUCCESS',response:'done'}}))`] };
+    },
+    parse: VENDORS.antigravity.parse,
+  };
+  const r = await runVendorCli(spec, { id: 't', cwd: tmpDir('v-cut'), prompt: 'x' });
+  assert.equal(r.ok, true, r.error);
+  assert.deepEqual(resumed, [null, 'th-cut']);
+  assert.equal(r.finalMessage, 'done');
+});
+
 test('grok long-prompt temp file is created with mode 0o600', (t) => {
   let seen;
   const orig = fs.writeFileSync;
