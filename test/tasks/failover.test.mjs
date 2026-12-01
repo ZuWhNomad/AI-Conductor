@@ -453,6 +453,8 @@ test('failover skips avoided families, carries avoidFamilies to the replacement,
     const next = getTask(a.done.failedOverTo);
     assert.equal(next.provider, 'grok');
     assert.deepEqual(next.avoidFamilies, ['deepseek'], 'a second failover respects it too');
+    const { readNdjson, statePath } = await import('../../core/paths.ts');
+    assert.ok(readNdjson(statePath('activity.ndjson')).some((e) => e.context?.taskId === a.t.id && /usage limit hit; failed over to grok/.test(e.message)), 'a failover is activity, not an improvement');
     assert.deepEqual(JSON.parse(readFileSync(join(HOME, 'tasks', `${next.id}.json`), 'utf8')).avoidFamilies, ['deepseek'], 'journaled, so a restart keeps it');
     cancelTask(next.id); // keep the replacement from dispatching during the next run
     const b = await run(['deepseek', 'grok']); made.push(b.t);

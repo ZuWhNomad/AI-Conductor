@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import { refreshModels } from '../models.mjs';
 import { refreshLimits } from '../limits.mjs';
-import { logImprovement, resolveImprovement } from '../improve.mjs';
+import { logImprovement, logActivity, resolveImprovement } from '../improve.mjs';
 import { folderTree } from '../context.mjs';
 import { PROVIDERS } from '../providers/index.mjs';
 import { CATEGORIES, formatScores, formatScoresShort, isArchived, setEligibility } from '../scorecard.mjs';
@@ -57,7 +57,7 @@ export function defs({ sessionId, cwd, maxBlockMs }) {
         const ids = a.tasks?.length ? SMOKE_TASKS.filter((t) => a.tasks.includes(t.id) && (!levels || levels.includes(t.difficulty))).map((t) => t.id) : SMOKE_TASKS.filter((t) => !levels || levels.includes(t.difficulty)).map((t) => t.id);
         if (!ids.length) return `no such smoke tasks; have ${SMOKE_TASKS.map((t) => t.id).join(', ')}`;
         const repeats = a.repeats || 1;
-        runSmoke({ models: [sel], tasks: ids, repeats, sessionId }).then((r) => logImprovement('idea', `smoke:${sessionId}`, `smoke ${selOf(sel)} finished\n${formatSmoke(r)}`)).catch((e) => logImprovement('error', 'smoke', String(e?.message || e)));
+        runSmoke({ models: [sel], tasks: ids, repeats, sessionId }).then((r) => logActivity(`smoke:${sessionId}`, `smoke ${selOf(sel)} finished\n${formatSmoke(r)}`)).catch((e) => logImprovement('error', 'smoke', String(e?.message || e)));
         const levelText = levels ? ` at levels ${levels.join(',')}` : '';
         return `Smoke test started: ${selOf(sel)} on ${ids.length} task(s)${levelText} x ${repeats} repeat(s) (${ids.join(', ')}). Each task may take a few minutes; check model_scores with source: "smoke" later.${isArchived(sel.provider, sel.model, undefined, sel.effort) ? '\narchived: results show under archived: true' : ''}`;
       },

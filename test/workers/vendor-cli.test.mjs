@@ -506,10 +506,10 @@ test('grok: the decision comes from http_status, not the text; text is only a lo
   // A 500 whose text says "quota": the structured status wins, no keyword decision.
   const quotaText = { ...rec(500), errors: ['Internal error: {"message": "quota exceeded", "http_status": 500}'] };
   assert.equal((await runVendorCli(fakeSpec([quotaText], { exitCode: 1, parse: VENDORS.grok.parse }), { id: 't', cwd: tmpDir('grokstatus'), prompt: 'x' })).limitHit, false);
-  // No http_status at all: the text fallback still decides, and says so in the improvement log.
+  // No http_status at all: the text fallback still decides, and says so in the activity journal (not the improvement log).
   const fb = await runVendorCli({ ...fakeSpec([{ type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['rate limit reached'] }], { exitCode: 1, parse: VENDORS.grok.parse }), id: 'fallback-probe' }, { id: 't', cwd: tmpDir('grokstatus'), prompt: 'x' });
   assert.equal(fb.limitHit, true);
-  assert.match(readFileSync(statePath('improvements.ndjson'), 'utf8'), /"source":"worker:fallback-probe","message":"limit failure recognised from text: fallback-probe gave no structured status/);
+  assert.match(readFileSync(statePath('activity.ndjson'), 'utf8'), /"source":"worker:fallback-probe","message":"limit failure recognised from text: fallback-probe gave no structured status/);
 });
 
 test('vendor read-only snapshot lifecycle: creates detached worktree, runs in snapshot, removes worktree, and lists stray files', async (ctx) => {

@@ -13,7 +13,7 @@ import { refreshLimits, startLimitPolling, stopLimitPolling } from '../core/limi
 import { killProbes, codexCommand, findCli } from '../core/proc.ts';
 import { PROVIDERS } from '../core/providers/index.mjs';
 import { listTasks, openTasks, schedule, abortRunning, recoverTasks, touchTaskAlive, markTaskWakeReported, failHungTask, setDraining, awaitRunning } from '../core/tasks.mjs';
-import { listImprovements, logImprovement, buildReviewPrompt, installGlobalErrorCapture } from '../core/improve.mjs';
+import { listImprovements, logImprovement, logActivity, buildReviewPrompt, installGlobalErrorCapture } from '../core/improve.mjs';
 import * as conductor from '../core/conductor.mjs';
 import { conductorToolDefs, toolsAsMcp, waitingTasks } from '../core/tools.mjs';
 import { migrateScorecard, scorecardModelId } from '../core/scorecard.mjs';
@@ -505,7 +505,7 @@ export function startServer({ port = null } = {}) {
       const recovered = recoverTasks();
       if (recovered.resumed || recovered.parkedKept || recovered.stale || recovered.smokeCanceled) {
         const parked = `${recovered.parkedKept} parked kept${recovered.earliestParked ? ` (earliest ${recovered.earliestParked})` : ''}`;
-        logImprovement('friction', 'restart', `restart: ${recovered.resumed} resumed, ${parked}, ${recovered.stale} stale, ${recovered.smokeCanceled} smoke canceled`, recovered);
+        logActivity('restart', `restart: ${recovered.resumed} resumed, ${parked}, ${recovered.stale} stale, ${recovered.smokeCanceled} smoke canceled`, recovered);
       }
       if (process.env.CONDUCTOR_RELAUNCH_WAIT) { try { conductor.reloadSessions?.(); } catch {} }
       const restartAt = new Date();

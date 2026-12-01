@@ -70,8 +70,8 @@ test('server start recovers a running journal task after binding', async () => {
   assert.equal(task.status, 'queued');
   assert.equal(task.resume, true);
   assert.equal(task.recoveries, 1);
-  const { listImprovements } = await import('../../core/improve.mjs');
-  assert.ok(listImprovements().some((e) => e.source === 'restart' && e.message.startsWith('restart: 1 resumed,')));
+  const [{ listImprovements }, { readNdjson }] = await Promise.all([import('../../core/improve.mjs'), import('../../core/paths.ts')]);
+  assert.ok(readNdjson(statePath('activity.ndjson')).some((e) => e.source === 'restart' && e.message.startsWith('restart: 1 resumed,')) && !listImprovements().some((e) => e.source === 'restart'), 'a restart summary is activity, not an improvement');
   cancelTask(bootRecoveryId);
 });
 

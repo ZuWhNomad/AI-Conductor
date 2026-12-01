@@ -3,7 +3,7 @@
 // says how to invoke headless mode and how to fold its NDJSON/text output into the common result.
 import { killTree, onLines, spawnCli, findCli, registerProc } from '../proc.ts';
 import { bus } from '../bus.ts';
-import { logImprovement } from '../improve.mjs';
+import { logActivity } from '../improve.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { existsSync, rmSync } from 'node:fs';
@@ -202,7 +202,7 @@ function runVendorCliOnce(spec, t) {
       else {
         res.limitHit = LIMIT_RE.test(haystack);
         res.authFailed = !res.limitHit && AUTH_RE.test(haystack);
-        if (res.limitHit || res.authFailed) try { logImprovement('friction', `worker:${spec.id}`, `${res.limitHit ? 'limit' : 'sign-in'} failure recognised from text: ${spec.id} gave no structured status`, { taskId: t.id, error: String(res.error).slice(0, 200) }); } catch {}
+        if (res.limitHit || res.authFailed) try { logActivity(`worker:${spec.id}`, `${res.limitHit ? 'limit' : 'sign-in'} failure recognised from text: ${spec.id} gave no structured status`, { taskId: t.id, error: String(res.error).slice(0, 200) }); } catch {}
       }
       res.envFailed = !!res.error && !!st.envFailed;
       if (res.authFailed && res.error) res.error += ` — sign in with: ${spec.loginHint || spec.id}`;

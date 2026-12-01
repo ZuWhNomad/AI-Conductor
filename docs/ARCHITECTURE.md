@@ -318,7 +318,9 @@ How `sandbox: 'read-only'` is enforced depends on the worker runner:
 
 `~/.conductor2/improvements.ndjson` collects errors (auto) and ideas (tool/UI). `conductor review`
 (or the UI button, or the optional schedule) opens a conductor session *on this repo* with the log
-as input, delegates fixes, runs `npm test`, and marks entries resolved.
+as input, delegates fixes, runs `npm test`, and marks entries resolved. Routine telemetry (a task parked or failed
+over on a limit, a limit read from text, smoke results, RAM-guard transitions, restart summaries, long runs) goes to
+`activity.ndjson` in the state dir instead (`logActivity`), so the improvement log holds things to fix.
 
 Feedback bundles include only improvement IDs, timestamps, recognized kinds and resolved flags; messages,
 sources and context are omitted because free text can contain credentials that pattern-based redaction misses.
