@@ -68,6 +68,7 @@ export const ENV_FAIL = new RegExp([...LEGACY_ENV_FAILURES, ...PROVIDER_ENV_FAIL
 const RESULT_ENV_FAIL = new RegExp([...LEGACY_ENV_FAILURES, ...PROVIDER_ENV_FAILURES].join('|'), 'i');
 const FINAL_MESSAGE_ENV_FAIL = new RegExp(LEGACY_ENV_FAILURES.join('|'), 'i');
 
+const MODEL_PROSE = new Set(['agent_message', 'reasoning']);
 const TOOL_CALL_TYPES = new Set(['tool_use', 'tool_call', 'command_execution', 'mcp_tool_call']);
 const TOOL_RESULT_TYPES = new Set(['tool_result', 'command_result', 'mcp_tool_result']);
 export const finiteCount = (v) => Number.isInteger(v) && v >= 0 ? v : null;
@@ -170,7 +171,9 @@ export function envFailure(t = {}) {
   const error = String(t.error || '');
   const errorHit = error.match(ENV_FAIL)?.[0];
   if (errorHit) return fallback(errorHit, 'worker error text');
-  const providerTexts = (Array.isArray(t.result?.items) ? t.result.items : []).map((i) => String(i.text || i.output || i.message || i.error || ''));
+  // The model's own prose (agent_message, reasoning) is not a provider signal: a report that discusses quotas, 401s or
+  // "error handling ... 500" voided real model failures (improvement log, scorecard clusters 2026-10/11).
+  const providerTexts = (Array.isArray(t.result?.items) ? t.result.items : []).filter((i) => !MODEL_PROSE.has(i?.type)).map((i) => String(i.text || i.output || i.message || i.error || ''));
   const finalMessage = String(t.result?.finalMessage || '');
   const hit = providerTexts.find((text) => RESULT_ENV_FAIL.test(text));
   return fallback(hit?.match(RESULT_ENV_FAIL)?.[0], 'worker item text') || fallback(finalMessage.match(FINAL_MESSAGE_ENV_FAIL)?.[0], 'worker final text');
