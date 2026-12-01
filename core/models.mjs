@@ -25,6 +25,30 @@ export function markUnavailable(provider, model, reason) {
   return true;
 }
 
+// Sign-in circuit breaker. A worker run that fails sign-in (an expired OAuth session, a revoked key) marks its provider
+// signed out, so auto-pick and the bench skip it and the signed-out re-probe sweep (ui.detectMinutes) checks it again.
+// The scheduler holds the provider's queue meanwhile and lets ONE task through after each re-probe that says `ok`
+// (half-open): an expired login costs one failed task per re-probe, not every queued task (98 in a day, 2026-10-25).
+const authTrips = new Map(); // provider -> { probe: the task let through after an ok re-probe }
+/** Trip (or re-trip) the breaker. True on the first failure of a trip: log that one, not every task. */
+export function noteAuthFailed(provider, reason) {
+  const first = !authTrips.has(provider);
+  authTrips.set(provider, { probe: null });
+  cache.providers = { ...cache.providers, [provider]: { ...cache.providers[provider], status: 'unavailable', loggedIn: false, error: `sign-in failed in a worker run: ${String(reason || '').slice(0, 200)}` } };
+  bus.publish('models', { updatedAt: cache.updatedAt, count: cache.models.length });
+  return first;
+}
+/** Hold this provider's queued tasks: tripped, and still signed out or its one probe task is running. */
+export function authHeld(provider) {
+  const trip = authTrips.get(provider);
+  return !!trip && (trip.probe?.status === 'running' || cache.providers[provider]?.status !== 'ok');
+}
+export const authTripped = () => authTrips.size > 0;
+/** A task is dispatched on a tripped provider: it is the probe (held against until it stops running). */
+export function authProbeStarted(task) { const trip = authTrips.get(task.provider); if (trip) trip.probe = task; }
+/** A run on the provider got past sign-in: the breaker closes. */
+export function authClosed(provider) { authTrips.delete(provider); }
+
 const ORDER = ['claude', 'codex'];
 const sortModels = (ms) => ms.sort((a, b) => (ORDER.indexOf(a.provider) + 1 || 99) - (ORDER.indexOf(b.provider) + 1 || 99) || a.id.localeCompare(b.id));
 

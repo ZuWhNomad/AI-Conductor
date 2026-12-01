@@ -36,6 +36,16 @@ test('improvement context uses the message cap while preserving small objects', 
   assert.deepEqual(bus.since(0).find((e) => e.type === 'improvement' && e.entry?.id === entry.id).entry, entry);
 });
 
+test('telemetry goes to the activity journal, not the improvement log', async () => {
+  const { logActivity } = await import('../core/improve.mjs');
+  const before = listImprovements({ includeResolved: true }).length;
+  const seq = bus.seq;
+  const e = logActivity('smoke:s1', 'smoke codex:m:high finished\npass ...', { n: 1 });
+  assert.deepEqual(readNdjson(statePath('activity.ndjson')).at(-1), e);
+  assert.equal(listImprovements({ includeResolved: true }).length, before);
+  assert.equal(bus.since(seq).filter((ev) => ev.type === 'improvement').length, 0);
+});
+
 test('registry formatting for the conductor', () => {
   const m = formatModels({ updatedAt: 'now', providers: { codex: { status: 'ok', plan: 'prolite' }, claude: { status: 'unavailable', loggedIn: false } }, models: [{ provider: 'codex', id: 'gpt-6-astra', efforts: ['low', 'ultra'], isDefault: true }] });
   assert.match(m, /gpt-6-astra\* \[low\/ultra\]/);
@@ -103,16 +113,17 @@ test('logImprovement collapses repeats by kind+source+message even when another 
   assert.ok(c.id !== a.id && mine.some((e) => e.message === 'yet another message'));
 });
 
-test('RAM hold transitions use one fixed improvement source', async () => {
+test('RAM hold transitions are activity entries with one fixed source, not improvements', async () => {
   const { resourceStatus, setMemoryReader } = await import('../core/resources.mjs');
   const readings = [{ total: 100, free: 10 }, { total: 100, free: 90 }, { total: 100, free: 10 }];
   const restoreMemory = setMemoryReader(() => readings.shift());
-  const seq = bus.seq;
+  const seq = bus.seq, seen = readNdjson(statePath('activity.ndjson')).length;
   try {
     for (let i = 0; i < 3; i++) resourceStatus({ resources: { maxRamPct: 85 } });
-    const transitions = bus.since(seq).filter((event) => event.type === 'improvement' && event.entry?.kind === 'friction');
+    const transitions = readNdjson(statePath('activity.ndjson')).slice(seen).filter((a) => /^RAM /.test(a.message));
     assert.ok(transitions.length >= 2, 'the held state changes at least twice');
-    assert.ok(transitions.every((event) => event.entry.source === 'resources'));
+    assert.ok(transitions.every((a) => a.source === 'resources'));
+    assert.equal(bus.since(seq).filter((event) => event.type === 'improvement').length, 0);
   } finally { restoreMemory(); }
 });
 

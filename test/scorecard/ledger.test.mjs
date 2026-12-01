@@ -27,6 +27,16 @@ test('envFailure identifies provider and CLI environment failures without scanni
   ]) assert.ok(sc.envFailure({ error }), error);
 });
 
+test('envFailure ignores the model\'s own messages and reasoning, still reads tool output and error items', () => {
+  // Seen in the improvement log: a worker's message about "error handling, multi-key concurrency, and 500" (and others
+  // mentioning quota / Unauthorized / status unavailable) voided a real model failure as an environment failure.
+  for (const text of ['Covers error handling, multi-key concurrency, and 500 responses.', 'The quota check is wrong.', 'Returns 401 Unauthorized when the key is missing.', 'provider status unavailable in the table']) {
+    for (const type of ['agent_message', 'reasoning']) assert.equal(sc.envFailure({ error: 'worker failed', result: { items: [{ type, text }] } }), null, `${type}: ${text}`);
+  }
+  assert.ok(sc.envFailure({ error: 'worker failed', result: { items: [{ type: 'command_execution', output: 'Access is denied.' }] } }));
+  assert.ok(sc.envFailure({ error: 'worker failed', result: { items: [{ type: 'error', message: 'stream error: 503 Service Unavailable status' }] } }));
+});
+
 test('HTTP 502 and 504 gateway responses are provider environment failures', () => {
   for (const error of ['502 Bad Gateway', 'HTTP 504 Gateway Timeout']) assert.ok(sc.envFailure({ error }), error);
 });
@@ -174,6 +184,7 @@ test('modeling: only a recorded pass is routable, at the effort that passed', as
 test('phantom detection helpers', () => {
   assert.deepEqual(sc.claimedWrites([{ type: 'file_change', changes: [{ path: 'a.js' }, { path: 'b.js' }] }, { type: 'message' }, { type: 'file_change', changes: [{ path: '' }, { nopath: 1 }] }]), ['a.js', 'b.js']);
   assert.deepEqual(sc.claimedWrites(undefined), []);
+  assert.deepEqual(sc.claimedWrites([{ type: 'file_change', status: 'failed', changes: [{ path: 'REPORT.md' }] }, { type: 'file_change', status: 'completed', changes: [{ path: 'c.js' }] }]), ['c.js'], 'a write the harness reported failed is not a claim');
   assert.equal(sc.isPhantomCompletion({ ok: true, claimed: ['a'], canVerify: true, observedCount: 0 }), true);
   assert.equal(sc.isPhantomCompletion({ ok: false, claimed: ['a'], canVerify: true, observedCount: 0 }), false);
   assert.equal(sc.isPhantomCompletion({ ok: true, claimed: ['a'], canVerify: false, observedCount: 0 }), false);

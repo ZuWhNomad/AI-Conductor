@@ -1,7 +1,7 @@
 // Shared resource guard for worker tasks and detached jobs.
 import { totalmem, freemem } from 'node:os';
 import { loadConfig } from './config.mjs';
-import { logImprovement } from './improve.mjs';
+import { logActivity } from './improve.mjs';
 
 let readMemory = () => ({ total: totalmem(), free: freemem() });
 let lastHeld = false;
@@ -21,7 +21,7 @@ export function resourceStatus(cfg = loadConfig()) {
   const held = maxRamPct > 0 && ramPct >= maxRamPct;
   if (held !== lastHeld) {
     const status = { ramPct, maxRamPct, held };
-    logImprovement('friction', 'resources', resourceLine(status), { ramPct, maxRamPct, held });
+    logActivity('resources', resourceLine(status), { ramPct, maxRamPct, held });
     lastHeld = held;
   }
   return { ramPct, maxRamPct, held };

@@ -43,6 +43,11 @@ test('efficiency mode keeps a mid-run limit task on the pinned model until the c
     assert.equal(done.failedOverTo, undefined, 'a waiting task is never rerouted on its own');
     assert.equal(tk.getTask(t.id).model, 'deepseek-flash');
     assert.ok(tk.describeTask(t).includes(`waiting for deepseek reset at ${new Date(reset).toISOString()} (efficiency mode)`));
+    // The park is telemetry (the task journal holds it): activity journal, not the improvement log.
+    const { listImprovements } = await import('../../core/improve.mjs');
+    const { readNdjson, statePath } = await import('../../core/paths.ts');
+    assert.ok(readNdjson(statePath('activity.ndjson')).some((a) => a.context?.taskId === t.id && /task parked until the provider window resets/.test(a.message)));
+    assert.ok(!listImprovements({ includeResolved: true }).some((e) => e.context?.taskId === t.id));
   } finally {
     process.env.CONDUCTOR_NO_SCHEDULE = '1';
     tk.cancelTask(t.id);

@@ -63,7 +63,7 @@ export const DEFAULTS = {
     maxTurns: 500,                    // tool turns per Claude-harness worker task
     timeoutMinutes: 0,                // per worker run; 0 = off
     timeoutByCategory: {},            // optional per-category hard caps; 0 = off
-    longRunMinutes: 60,               // a run past this logs a friction entry so long runs stay visible
+    longRunMinutes: 60,               // a run past this logs an activity entry so long runs stay visible
     isolateLinks: ['node_modules', '.venv'], // after isolate worktree add: junction/symlink these dirs from the source checkout so verify commands can run
   },
   models: { contextWindows: {} },

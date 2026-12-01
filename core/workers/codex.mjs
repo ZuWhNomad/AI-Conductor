@@ -7,11 +7,17 @@ import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { readTail } from '../paths.ts';
 import { logImprovement } from '../improve.mjs';
+import { markUnavailable } from '../models.mjs';
 
 // Codex's own fixed usage-limit sentence, anchored at the start of the turn error (recorded in rollouts 2026-09-06..25:
 // "You've hit your usage limit. Upgrade…", "… limit. Visit…", "You've hit your usage limit for GPT-5.3-Codex-Spark. Switch…").
 // Used only when the session log is missing, and logged; never a keyword set.
 export const CODEX_USAGE_LIMIT = /^You've hit your usage limit(?: for \S+)?\.(?:\s|$)/;
+// `model/list` offers models the ChatGPT account then rejects with a 400 (recorded 2026-09-25..10-18: gpt-6-sol,
+// gpt-6-luna, gpt-6-astra, gpt-6.1-sol): {"type":"error","status":400,"error":{..."message":"The 'gpt-6-astra' model is not
+// supported when using Codex with a ChatGPT account."}}. Such a run is the environment, and the model is hidden from
+// picks until Codex's next model refresh, so auto-pick stops routing work to it.
+export const CODEX_UNSUPPORTED_MODEL = /model is not supported when using Codex with a ChatGPT account/;
 
 /**
  * Deterministic failure class of a failed Codex turn: 'limit', 'auth' or null. No keyword matching. `codex exec --json`
@@ -169,6 +175,10 @@ function runCodexOnce(t) {
       res.limitHit = kind === 'limit';
       res.authFailed = kind === 'auth';
       if (res.authFailed) res.error += ' — sign in again: codex login';
+      if (!res.ok && !kind && t.model && CODEX_UNSUPPORTED_MODEL.test(res.turnError || res.error)) {
+        res.envFailed = true;
+        markUnavailable('codex', t.model, res.turnError || res.error);
+      }
       res.durationMs = Date.now() - started;
       resolve(res);
     });

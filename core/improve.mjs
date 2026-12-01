@@ -44,6 +44,14 @@ export function logImprovement(kind, source, message, context = {}) {
   return entry;
 }
 
+/** Routine telemetry (parks and failovers on a limit, smoke results, RAM holds, restarts, long runs) goes to the
+ *  activity journal, `<state>/activity.ndjson`, not the improvement log: that one is for things to fix. */
+export function logActivity(source, message, context = {}) {
+  const entry = { ts: nowIso(), source, message: String(message).slice(0, 4000), context };
+  appendNdjson(statePath('activity.ndjson'), entry);
+  return entry;
+}
+
 export function listImprovements({ includeResolved = false } = {}) {
   const all = readNdjson(FILE());
   // Later "resolve" entries override earlier ones by id.

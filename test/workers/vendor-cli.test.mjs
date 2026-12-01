@@ -332,6 +332,24 @@ test('auto-continue sums usage from the interrupted first run', async () => {
   assert.equal(r.usage.output_tokens, 5);
 });
 
+test('agy output-token cut-off (its own continuation prompt as the error) is continued once on the same thread', async () => {
+  let n = 0; const resumed = [];
+  const cutOff = 'Your previous response was cut off because it exceeded the output token limit';
+  const spec = {
+    id: 'fake', bin: () => process.execPath,
+    headlessArgs: (t) => {
+      n++; resumed.push(t.resumeThreadId || null);
+      if (n === 1) return { args: ['-e', `console.log(JSON.stringify({event:'result',result:{conversation_id:'th-cut',status:'ERROR',error:${JSON.stringify(cutOff)}}})); process.exit(1)`] };
+      return { args: ['-e', `console.log(JSON.stringify({event:'result',result:{status:'SUCCESS',response:'done'}}))`] };
+    },
+    parse: VENDORS.antigravity.parse,
+  };
+  const r = await runVendorCli(spec, { id: 't', cwd: tmpDir('v-cut'), prompt: 'x' });
+  assert.equal(r.ok, true, r.error);
+  assert.deepEqual(resumed, [null, 'th-cut']);
+  assert.equal(r.finalMessage, 'done');
+});
+
 test('grok long-prompt temp file is created with mode 0o600', (t) => {
   let seen;
   const orig = fs.writeFileSync;
@@ -488,10 +506,13 @@ test('grok: the decision comes from http_status, not the text; text is only a lo
   // A 500 whose text says "quota": the structured status wins, no keyword decision.
   const quotaText = { ...rec(500), errors: ['Internal error: {"message": "quota exceeded", "http_status": 500}'] };
   assert.equal((await runVendorCli(fakeSpec([quotaText], { exitCode: 1, parse: VENDORS.grok.parse }), { id: 't', cwd: tmpDir('grokstatus'), prompt: 'x' })).limitHit, false);
-  // No http_status at all: the text fallback still decides, and says so in the improvement log.
+  // No http_status at all: the text fallback still decides, and says so in the activity journal (not the improvement log).
   const fb = await runVendorCli({ ...fakeSpec([{ type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['rate limit reached'] }], { exitCode: 1, parse: VENDORS.grok.parse }), id: 'fallback-probe' }, { id: 't', cwd: tmpDir('grokstatus'), prompt: 'x' });
   assert.equal(fb.limitHit, true);
-  assert.match(readFileSync(statePath('improvements.ndjson'), 'utf8'), /"source":"worker:fallback-probe","message":"limit failure recognised from text: fallback-probe gave no structured status/);
+  // Recorded 2026-10-18 with no http_status: grok's rate-limit wording, once voided as an environment failure.
+  const quick = await runVendorCli({ ...fakeSpec([{ type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['Some resource has been exhausted: You are sending requests too quickly. Please slow down, or upgrade to a Grok subscription for higher limits: https://grok.com/supergrok'] }], { exitCode: 1, parse: VENDORS.grok.parse }), id: 'fallback-probe' }, { id: 't', cwd: tmpDir('grokstatus'), prompt: 'x' });
+  assert.deepEqual([quick.limitHit, quick.authFailed], [true, false]);
+  assert.match(readFileSync(statePath('activity.ndjson'), 'utf8'), /"source":"worker:fallback-probe","message":"limit failure recognised from text: fallback-probe gave no structured status/);
 });
 
 test('vendor read-only snapshot lifecycle: creates detached worktree, runs in snapshot, removes worktree, and lists stray files', async (ctx) => {

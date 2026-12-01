@@ -104,6 +104,7 @@ test('an auth failure is never scored, and the echoed key never reaches the jour
   const { statePath } = await import('../../core/paths.ts');
   const echo = 'unexpected status 401 Unauthorized: Incorrect API key provided: sk-svcac*************************fvMA.';
   const tk = await tasksWithWorker(ctx, async () => ({ ok: false, authFailed: true, error: echo, usage: { input_tokens: 0, output_tokens: 0 } }));
+  await authBreakerReset(ctx, 'codex');
   const t = tk.createTask({ cwd: tmpDir('auth'), provider: 'codex', spec: 'x', category: 'edit', difficulty: 2 });
   delete process.env.CONDUCTOR_NO_SCHEDULE;
   tk.schedule();
@@ -114,6 +115,51 @@ test('an auth failure is never scored, and the echoed key never reaches the jour
   assert.equal(done.failedOverTo, undefined, 'not a limit: no failover');
   assert.ok(!runRows().some((r) => r.taskId === t.id), 'no scorecard row');
   for (const f of [statePath('tasks', `${t.id}.json`), statePath('improvements.ndjson')]) assert.doesNotMatch(readFileSync(f, 'utf8'), /sk-svcac|fvMA/, f);
+});
+
+/** The sign-in breaker lives in the shared models.mjs: close it and restore the provider's registry row after the test. */
+async function authBreakerReset(ctx, provider) {
+  const { getModels, authClosed } = await import('../../core/models.mjs');
+  const before = getModels().providers[provider];
+  ctx.after(() => { authClosed(provider); getModels().providers = { ...getModels().providers, [provider]: before }; });
+}
+
+test('a sign-in failure trips a provider breaker: its queue is held, one probe per ok re-probe, one log entry per trip', async (ctx) => {
+  const { getModels } = await import('../../core/models.mjs');
+  const { listImprovements } = await import('../../core/improve.mjs');
+  const { bus } = await import('../../core/bus.ts');
+  const outcomes = ['auth', 'auth', 'gate', 'ok'], seen = [];
+  const gate = Promise.withResolvers();
+  const tk = await tasksWithWorker(ctx, async (t) => {
+    const o = outcomes.shift(); seen.push(t.title);
+    if (o === 'auth') return { ok: false, authFailed: true, error: `authentication_failed (${t.title})` }; // distinct texts: the log's 10-minute dedupe can't hide a second entry
+    if (o === 'gate') await gate.promise;
+    return { ok: true, finalMessage: 'done' };
+  });
+  await authBreakerReset(ctx, 'grok');
+  const logged = () => listImprovements().filter((e) => e.source === 'worker:grok' && e.message.startsWith('authentication_failed')).length;
+  const before = logged();
+  const reprobeOk = () => { getModels().providers = { ...getModels().providers, grok: { status: 'ok', loggedIn: true } }; bus.publish('models', {}); };
+  const mk = (title) => tk.createTask({ cwd: tmpDir(`breaker-${title}`), provider: 'grok', title, spec: 'x', category: 'edit', difficulty: 2 });
+  delete process.env.CONDUCTOR_NO_SCHEDULE;
+  try {
+    const a = mk('a');
+    assert.equal((await tk.awaitTask(a.id)).failKind, 'auth');
+    assert.deepEqual([getModels().providers.grok.status, getModels().providers.grok.loggedIn], ['unavailable', false], 'shown signed out: auto-pick and the re-probe sweep follow it');
+    const [b, c] = [mk('b'), mk('c')];
+    tk.schedule();
+    assert.deepEqual([tk.getTask(b.id).status, tk.getTask(c.id).status, seen], ['queued', 'queued', ['a']], 'held, not failed one after another');
+    reprobeOk(); // the sweep says ok (a cached login can look fine): exactly one task goes through
+    assert.equal((await tk.awaitTask(b.id)).failKind, 'auth');
+    assert.deepEqual([tk.getTask(c.id).status, seen, logged() - before], ['queued', ['a', 'b'], 1], 'the re-trip holds the queue again and is not logged again');
+    reprobeOk();
+    await new Promise((r) => setImmediate(r));
+    const d = mk('d'); tk.schedule();
+    assert.deepEqual([tk.getTask(c.id).status, tk.getTask(d.id).status], ['running', 'queued'], 'one probe at a time');
+    gate.resolve();
+    assert.equal((await tk.awaitTask(c.id)).status, 'done');
+    assert.equal((await tk.awaitTask(d.id)).status, 'done', 'a run past sign-in closes the breaker');
+  } finally { process.env.CONDUCTOR_NO_SCHEDULE = '1'; gate.resolve(); }
 });
 
 test('an environment failure (grok plan-mode cancel) is recorded but never scored', async (ctx) => {
@@ -197,6 +243,20 @@ test('a worker that ends ok with no report and no file change fails as an empty 
   assert.equal(done.status, 'failed');
   assert.equal(done.failKind, 'empty');
   assert.match(done.error, /empty report/);
+});
+
+test('outside a git repo an empty report fails a read-only task (its report is the deliverable), not a writing one', async (ctx) => {
+  const tk = await tasksWithWorker(ctx, async () => ({ ok: true, finalMessage: '', usage: { input_tokens: 3, output_tokens: 1 }, durationMs: 5 }));
+  delete process.env.CONDUCTOR_NO_SCHEDULE;
+  try {
+    // Seen 2026-09-28/29: agy read-only tasks in a non-git folder ended "done" with '' after one call; run_plan read "0 findings".
+    const ro = tk.createTask({ cwd: tmpDir('empty-ro-nogit'), provider: 'antigravity', spec: 'x', sandbox: 'read-only' });
+    tk.schedule();
+    assert.deepEqual([(await tk.awaitTask(ro.id)).status, tk.getTask(ro.id).failKind], ['failed', 'empty']);
+    const rw = tk.createTask({ cwd: tmpDir('empty-rw-nogit'), provider: 'antigravity', spec: 'x' });
+    tk.schedule();
+    assert.equal((await tk.awaitTask(rw.id)).status, 'done', 'a change outside git cannot be seen, so a silent writer is not judged');
+  } finally { process.env.CONDUCTOR_NO_SCHEDULE = '1'; }
 });
 
 test('R24: a persist that fails once then succeeds ends with the terminal status on disk', async (ctx) => {

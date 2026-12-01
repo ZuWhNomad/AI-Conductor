@@ -13,9 +13,9 @@ import { loadConfig, codexSandboxFor, runTimeoutMs } from './config.mjs';
 import { bus } from './bus.ts';
 import { runWorker } from './workers/index.mjs';
 import { groupOf, modelBlock, noteLimitAvailable, noteLimitHit, refreshLimits, refreshLimitsWithMeta, withLimitsSnapshot } from './limits.mjs';
-import { logImprovement } from './improve.mjs';
+import { logImprovement, logActivity } from './improve.mjs';
 import { recordRun, rateTask, claimedWrites, isPhantomCompletion, snapshotWindows, windowDelta, CATEGORIES, ROUTED_MAX_DIFFICULTY, classifyCategory, recommend, providerWindows, activeRunRows, EFFORTS, nextScheduledReset, envFailure, reliabilityMetrics } from './scorecard.mjs';
-import { findModel, getModels, familyOf, normFamilies, selsInFamilies } from './models.mjs';
+import { findModel, getModels, familyOf, normFamilies, selsInFamilies, noteAuthFailed, authHeld, authTripped, authProbeStarted, authClosed } from './models.mjs';
 import { PROVIDERS } from './providers/index.mjs';
 import { admit, measuredCostByWindow, isBudgetWindow } from './sweep.mjs';
 import { accessProviders } from './capabilities.mjs';
@@ -511,7 +511,7 @@ function scheduleOnce() {
   const failovers = [];
   for (const t of queued) {
     if (t.status !== 'queued') continue; // a synchronous setup failure can schedule the next task immediately
-    if (heldProviders.has(t.provider) && t.sessionId !== 'cli-update') continue;
+    if ((heldProviders.has(t.provider) || authHeld(t.provider)) && t.sessionId !== 'cli-update') continue; // authHeld: sign-in breaker (models.mjs)
     if (running.size >= max) break;
     const block = modelBlock(t.provider, t.model);
     if (block) {
@@ -540,7 +540,7 @@ function scheduleOnce() {
       if (unmeasured) probing[t.provider] = true; // this dispatch IS the probe; nothing else on this provider runs alongside it
       addCost(dispatchedByWindow, t.provider, unmeasured ? { __probe: 100 } : costs);
     }
-    void run(t);
+    authProbeStarted(t); void run(t);
   }
   if (failovers.length) schedule();
 }
@@ -604,7 +604,7 @@ export function reviewParked() {
   if (changed) armWake();
   if (released && !draining && !shuttingDown) schedule();
 }
-bus.on('event', (e) => { if (e.type === 'limits') reviewParked(); });
+bus.on('event', (e) => { if (e.type === 'limits') reviewParked(); else if (e.type === 'models' && authTripped()) schedule(); }); // a re-probe may reopen a sign-in trip
 
 async function run(t) {
   let settleResolve;
@@ -634,7 +634,7 @@ async function run(t) {
     const r = await runWorker({ ...t, cwd: runCwd, prompt, ...(timeoutMs ? { timeoutMs } : {}) }, { signal: ac.signal });
     live.delete(t.id); delete t.progress; // the result replaces the snapshot
     const abortedDuringRun = ac.signal.aborted; // E1: a shutdown during the bookkeeping below must not requeue a finished run
-    if ((r.durationMs || 0) > (wcfg.longRunMinutes) * 60_000) logImprovement('friction', `worker:${t.provider}`, `long run: ${Math.round(r.durationMs / 60_000)} min (${t.category || 'untagged'}, ${t.model || 'default'}:${t.effort || 'default'})`, { taskId: t.id, title: t.title });
+    if ((r.durationMs || 0) > (wcfg.longRunMinutes) * 60_000) logActivity(`worker:${t.provider}`, `long run: ${Math.round(r.durationMs / 60_000)} min (${t.category || 'untagged'}, ${t.model || 'default'}:${t.effort || 'default'})`, { taskId: t.id, title: t.title });
     t.threadId = r.threadId || t.threadId;
     if (r.timedOut === true || /^timeout(?:\b| after)/i.test(String(r.error || ''))) { t.timedOut = true; t.failKind = 'timeout'; }
     t.httpStatus = r.httpStatus ?? null; t.exitCode = r.exitCode ?? null;
@@ -668,7 +668,7 @@ async function run(t) {
         t.limitHit = true; // never scored against the model
       }
     }
-    if (r.ok) noteLimitAvailable(t.provider, t.model, t.startedAt);
+    if (r.ok) noteLimitAvailable(t.provider, t.model, t.startedAt); if (!r.authFailed && !abortedDuringRun) authClosed(t.provider); // past sign-in: breaker closes
     if (t.status === 'canceled' || (t.status === 'failed' && t.failKind === 'hung')) { /* watchdog/user already decided it */ }
     else if (shuttingDown && ac.signal.aborted && (abortedDuringRun || (r.limitHit && !r.ok))) {
       if (t.status === 'running') {
@@ -682,13 +682,13 @@ async function run(t) {
         const until = block?.until || confirmedLimitUntil;
         const source = block?.source || (r.retryAfterMs || nextScheduledReset(t.provider) ? 'retry-after' : 'guess');
         park(t, until, r.error || 'usage limit', { source });
-        logImprovement('friction', `worker:${t.provider}`, 'usage limit hit; task parked until the provider window resets', { taskId: t.id, model: t.model, resumeAt: new Date(until).toISOString() });
+        logActivity(`worker:${t.provider}`, 'usage limit hit; task parked until the provider window resets', { taskId: t.id, model: t.model, resumeAt: new Date(until).toISOString() });
       }
     } else if ((r.authFailed || r.envFailed) && !r.ok) {
       // A broken sign-in or API key, or a harness fault (grok plan mode cancelling a tool), is the environment, not the
       // model: recorded, never scored (the smoke battery voids these too).
       t.status = 'failed'; t.failKind = r.authFailed ? 'auth' : 'env'; t.authFailed = !!r.authFailed; t.envFailed = !r.authFailed; t.error = r.error || 'environment failure';
-      logImprovement('error', `worker:${t.provider}`, t.error, { taskId: t.id, model: t.model, title: t.title });
+      if (!r.authFailed || noteAuthFailed(t.provider, t.error)) logImprovement('error', `worker:${t.provider}`, t.error, { taskId: t.id, model: t.model, title: t.title });
     } else if (!r.ok) {
       t.status = 'failed'; t.error = r.error || 'worker failed';
       if (envFailure(t)) { t.failKind = 'env'; t.envFailed = true; t.error = `environment: ${t.error}`; }
@@ -697,7 +697,7 @@ async function run(t) {
       t.status = 'failed'; t.failKind = 'phantom';
       t.error = `phantom completion: worker reported file write(s) (${claimed.slice(0, 3).join(', ')}${claimed.length > 3 ? ', …' : ''}) but none landed on disk (git shows no change). Recorded as a phantom-failure verdict.`;
       logImprovement('error', `worker:${t.provider}`, `phantom completion: claimed ${claimed.length} write(s), 0 landed`, { taskId: t.id, model: t.model, title: t.title });
-    } else if (!String(r.finalMessage || '').trim() && before !== null && !observed.length && !r.files?.length) { // git-visible only: outside a repo a change can't be seen
+    } else if (!String(r.finalMessage || '').trim() && (before !== null || t.sandbox === 'read-only') && !observed.length && !r.files?.length) { // outside a repo a change can't be seen; a read-only run's deliverable is its report
       // Seen from agy Gemini Flash on read-only tasks: "done" after one tool call with no report and no change.
       t.status = 'failed'; t.failKind = 'empty';
       t.error = 'empty report: the worker ended without a final message or any file change';
@@ -761,7 +761,7 @@ function failover(t) {
     const sandbox = alt.provider === 'codex' && (alt.provider !== t.provider || alt.model !== t.model) && t.sandbox !== 'read-only' ? undefined : t.sandbox;
     const n = createTask({ sessionId: t.sessionId, cwd: t.cwd, title: `FAILOVER: ${t.title}`.slice(0, 200), spec, provider: alt.provider, model: alt.model, effort: alt.effort, paths: t.paths, category: t.category, difficulty, retryOf: t.retryOf || null, reroutedFrom: t.id, source: t.source, variant: t.variant, overflowApi: t.overflowApi, parallelOverride: t.parallelOverride, efficiencyMode: t.efficiencyMode, sandbox, avoidFamilies: avoid, writableRoots: t.writableRoots, isolate: t.isolate || undefined, isolation: t.isolation || undefined }, { dispatch: false });
     t.status = 'failed'; t.failedOverTo = n.id; t.error = `provider ${t.provider} at its limit; failed over to task ${n.id} (${n.provider}:${n.model || 'default'}:${n.effort || 'default'}) — await that id`;
-    logImprovement('friction', `worker:${t.provider}`, `usage limit hit; failed over to ${n.provider}:${n.model || 'default'}`, { taskId: t.id, next: n.id });
+    logActivity(`worker:${t.provider}`, `usage limit hit; failed over to ${n.provider}:${n.model || 'default'}`, { taskId: t.id, next: n.id });
     return n;
   } catch { return null; }
 }

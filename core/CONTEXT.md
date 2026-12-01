@@ -35,11 +35,11 @@ scheduling, budget-aware model selection, limits, the chat conductor, and the to
 | `update.mjs` | Self-update via git + npm; the server hands over only to a child that signalled it can start. | this file |
 | `mcp.mjs` | Conductor-wide MCP registry (scoped by category). | this file |
 | `context.mjs` | `CONTEXT.md` discovery and path-scoped injection into worker specs. | this file |
-| `improve.mjs` | Error/improvement log and the review runner. | this file |
+| `improve.mjs` | Error/improvement log and the review runner; `logActivity` journals routine telemetry to `activity.ndjson`. | this file |
 | `session-flags.mjs` | Per-session toggles (API overflow, parallel), seeded from every session at start and create. | this file |
 | `plans.mjs` | Multi-stage plans (the `run_plan` tool) on the task scheduler; re-exports `plans/`. | `plans/CONTEXT.md` |
 | `plans/` | Multi-stage plans: validate, findings, expand, executor. | `plans/CONTEXT.md` |
-| `models.mjs` | Model registry: merges provider lists, auto-poll and force refresh. | this file |
+| `models.mjs` | Model registry: merges provider lists, auto-poll and force refresh. Sign-in breaker: a worker's auth failure shows the provider signed out and holds its queue (`authHeld`), one probe task per `ok` re-probe. | this file |
 | `priors.mjs` | API list prices and shipped/configured cold-start tiers. | this file |
 | `proc.ts` | Spawn/owner registry, portable CPU/RAM snapshots, PID-scoped tree kills. No shell. | this file |
 | `compaction.ts` | Conductor history stays append-only between deliberate compaction cut points. | this file |

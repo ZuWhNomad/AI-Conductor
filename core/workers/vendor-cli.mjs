@@ -3,7 +3,7 @@
 // says how to invoke headless mode and how to fold its NDJSON/text output into the common result.
 import { killTree, onLines, spawnCli, findCli, registerProc } from '../proc.ts';
 import { bus } from '../bus.ts';
-import { logImprovement } from '../improve.mjs';
+import { logActivity } from '../improve.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { existsSync, rmSync } from 'node:fs';
@@ -12,14 +12,16 @@ import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 
 const execFileP = promisify(execFile);
-const LIMIT_RE = /rate[_ -]?limit|quota (?:exceeded|exhausted|reached)|usage limit|too many requests|\b429\b|resource[_ ]exhausted|plan limit|insufficient (?:credits|quota|balance)|balance exhausted|payment required/i; // grok: 402 "Grok Build usage balance exhausted"
+const LIMIT_RE = /rate[_ -]?limit|quota (?:exceeded|exhausted|reached)|usage limit|too many requests|\b429\b|resource[_ ]exhausted|resource has been exhausted|sending requests too quickly|plan limit|insufficient (?:credits|quota|balance)|balance exhausted|payment required/i; // grok: 402 "Grok Build usage balance exhausted"; no-status 2026-10-18 "Some resource has been exhausted: You are sending requests too quickly"
 const AUTH_RE = /not (?:signed in|authenticated|logged in)|please (?:sign|log) in|\bunauthorized\b|authentication (?:required|failed)/i; // \b: UnauthorizedAccessException is a sandbox denial, not a sign-in
 
 /**
  * @param {object} spec  vendor spec (see vendors.mjs): { id, bin(), headlessArgs(t) → { args, threadId?, cleanup?, stdinPrompt? }, stdinPrompt?, parse(obj, st, emit), parseText?(line, st, emit), env?, readOnlyViaSnapshot? }
  * @param {object} t     { id, cwd, prompt, model, effort, resumeThreadId, signal, timeoutMs, sandbox? }
  */
-const TRANSIENT_RE = /stream was interrupted|please continue the task|connection reset|temporarily unavailable|\b5\d\d\b.*(?:gateway|unavailable)/i;
+// agy ends a run with its own continuation prompt as the error ("The stream was interrupted. Please continue ...",
+// "Your previous response was cut off because it exceeded the output token limit"): resume the thread once.
+const TRANSIENT_RE = /stream was interrupted|please continue the task|cut off because it exceeded the output token limit|connection reset|temporarily unavailable|\b5\d\d\b.*(?:gateway|unavailable)/i;
 
 async function execGit(gitBin, args, cwd) {
   const { stdout } = await execFileP(gitBin, ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=', '--no-optional-locks', ...args], {
@@ -200,7 +202,7 @@ function runVendorCliOnce(spec, t) {
       else {
         res.limitHit = LIMIT_RE.test(haystack);
         res.authFailed = !res.limitHit && AUTH_RE.test(haystack);
-        if (res.limitHit || res.authFailed) try { logImprovement('friction', `worker:${spec.id}`, `${res.limitHit ? 'limit' : 'sign-in'} failure recognised from text: ${spec.id} gave no structured status`, { taskId: t.id, error: String(res.error).slice(0, 200) }); } catch {}
+        if (res.limitHit || res.authFailed) try { logActivity(`worker:${spec.id}`, `${res.limitHit ? 'limit' : 'sign-in'} failure recognised from text: ${spec.id} gave no structured status`, { taskId: t.id, error: String(res.error).slice(0, 200) }); } catch {}
       }
       res.envFailed = !!res.error && !!st.envFailed;
       if (res.authFailed && res.error) res.error += ` — sign in with: ${spec.loginHint || spec.id}`;
