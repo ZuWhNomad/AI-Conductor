@@ -42,7 +42,9 @@ export function isArchived(provider, model, cfg = loadConfig().scorecard, effort
   return set.has(key) || (!!effort && set.has(`${key}:${String(effort).toLowerCase()}`));
 }
 export const plain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v) && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null);
-export function claimedWrites(items) { return (items || []).filter((i) => i.type === 'file_change').flatMap((i) => (i.changes || []).map((c) => c.path).filter(Boolean)); }
+// A file_change the worker's own harness reported as failed (Codex status 'failed', e.g. a sandbox-denied write) was never
+// claimed as landed: counting it made a run with a denied write a phantom completion (2026-09-27).
+export function claimedWrites(items) { return (items || []).filter((i) => i.type === 'file_change' && i.status !== 'failed').flatMap((i) => (i.changes || []).map((c) => c.path).filter(Boolean)); }
 export function isPhantomCompletion({ ok, claimed = [], canVerify, observedCount }) { return !!ok && !!canVerify && claimed.length > 0 && observedCount === 0; }
 
 const LEGACY_ENV_FAILURES = [

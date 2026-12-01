@@ -184,6 +184,7 @@ test('modeling: only a recorded pass is routable, at the effort that passed', as
 test('phantom detection helpers', () => {
   assert.deepEqual(sc.claimedWrites([{ type: 'file_change', changes: [{ path: 'a.js' }, { path: 'b.js' }] }, { type: 'message' }, { type: 'file_change', changes: [{ path: '' }, { nopath: 1 }] }]), ['a.js', 'b.js']);
   assert.deepEqual(sc.claimedWrites(undefined), []);
+  assert.deepEqual(sc.claimedWrites([{ type: 'file_change', status: 'failed', changes: [{ path: 'REPORT.md' }] }, { type: 'file_change', status: 'completed', changes: [{ path: 'c.js' }] }]), ['c.js'], 'a write the harness reported failed is not a claim');
   assert.equal(sc.isPhantomCompletion({ ok: true, claimed: ['a'], canVerify: true, observedCount: 0 }), true);
   assert.equal(sc.isPhantomCompletion({ ok: false, claimed: ['a'], canVerify: true, observedCount: 0 }), false);
   assert.equal(sc.isPhantomCompletion({ ok: true, claimed: ['a'], canVerify: false, observedCount: 0 }), false);
