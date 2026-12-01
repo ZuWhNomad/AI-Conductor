@@ -509,6 +509,9 @@ test('grok: the decision comes from http_status, not the text; text is only a lo
   // No http_status at all: the text fallback still decides, and says so in the activity journal (not the improvement log).
   const fb = await runVendorCli({ ...fakeSpec([{ type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['rate limit reached'] }], { exitCode: 1, parse: VENDORS.grok.parse }), id: 'fallback-probe' }, { id: 't', cwd: tmpDir('grokstatus'), prompt: 'x' });
   assert.equal(fb.limitHit, true);
+  // Recorded 2026-10-18 with no http_status: grok's rate-limit wording, once voided as an environment failure.
+  const quick = await runVendorCli({ ...fakeSpec([{ type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['Some resource has been exhausted: You are sending requests too quickly. Please slow down, or upgrade to a Grok subscription for higher limits: https://grok.com/supergrok'] }], { exitCode: 1, parse: VENDORS.grok.parse }), id: 'fallback-probe' }, { id: 't', cwd: tmpDir('grokstatus'), prompt: 'x' });
+  assert.deepEqual([quick.limitHit, quick.authFailed], [true, false]);
   assert.match(readFileSync(statePath('activity.ndjson'), 'utf8'), /"source":"worker:fallback-probe","message":"limit failure recognised from text: fallback-probe gave no structured status/);
 });
 
