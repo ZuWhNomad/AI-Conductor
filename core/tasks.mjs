@@ -697,7 +697,7 @@ async function run(t) {
       t.status = 'failed'; t.failKind = 'phantom';
       t.error = `phantom completion: worker reported file write(s) (${claimed.slice(0, 3).join(', ')}${claimed.length > 3 ? ', …' : ''}) but none landed on disk (git shows no change). Recorded as a phantom-failure verdict.`;
       logImprovement('error', `worker:${t.provider}`, `phantom completion: claimed ${claimed.length} write(s), 0 landed`, { taskId: t.id, model: t.model, title: t.title });
-    } else if (!String(r.finalMessage || '').trim() && before !== null && !observed.length && !r.files?.length) { // git-visible only: outside a repo a change can't be seen
+    } else if (!String(r.finalMessage || '').trim() && (before !== null || t.sandbox === 'read-only') && !observed.length && !r.files?.length) { // outside a repo a change can't be seen; a read-only run's deliverable is its report
       // Seen from agy Gemini Flash on read-only tasks: "done" after one tool call with no report and no change.
       t.status = 'failed'; t.failKind = 'empty';
       t.error = 'empty report: the worker ended without a final message or any file change';

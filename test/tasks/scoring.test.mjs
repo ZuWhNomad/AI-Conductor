@@ -245,6 +245,20 @@ test('a worker that ends ok with no report and no file change fails as an empty 
   assert.match(done.error, /empty report/);
 });
 
+test('outside a git repo an empty report fails a read-only task (its report is the deliverable), not a writing one', async (ctx) => {
+  const tk = await tasksWithWorker(ctx, async () => ({ ok: true, finalMessage: '', usage: { input_tokens: 3, output_tokens: 1 }, durationMs: 5 }));
+  delete process.env.CONDUCTOR_NO_SCHEDULE;
+  try {
+    // Seen 2026-09-28/29: agy read-only tasks in a non-git folder ended "done" with '' after one call; run_plan read "0 findings".
+    const ro = tk.createTask({ cwd: tmpDir('empty-ro-nogit'), provider: 'antigravity', spec: 'x', sandbox: 'read-only' });
+    tk.schedule();
+    assert.deepEqual([(await tk.awaitTask(ro.id)).status, tk.getTask(ro.id).failKind], ['failed', 'empty']);
+    const rw = tk.createTask({ cwd: tmpDir('empty-rw-nogit'), provider: 'antigravity', spec: 'x' });
+    tk.schedule();
+    assert.equal((await tk.awaitTask(rw.id)).status, 'done', 'a change outside git cannot be seen, so a silent writer is not judged');
+  } finally { process.env.CONDUCTOR_NO_SCHEDULE = '1'; }
+});
+
 test('R24: a persist that fails once then succeeds ends with the terminal status on disk', async (ctx) => {
   const cwd = tmpDir('r24-retry');
   let firstPersistFailed = false;
